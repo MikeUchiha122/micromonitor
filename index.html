@@ -1,0 +1,1008 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>MicroMonitor — Estado del sistema</title>
+
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2360a5fa' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><rect x='4' y='4' width='16' height='16' rx='2'/><rect x='9' y='9' width='6' height='6'/><path d='M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3'/></svg>"/>
+
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet"/>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-streaming@2.0.0/dist/chartjs-plugin-streaming.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/luxon@3.4.4/build/global/luxon.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-luxon@1.3.1/dist/chartjs-adapter-luxon.umd.min.js"></script>
+
+<style>
+  :root {
+    --bg:        #0b0f14;
+    --surface:   #141a21;
+    --surface-2: #1a222b;
+    --border:    #232f3a;
+    --border-2:  #2c3a47;
+    --text:      #e2e8f0;
+    --text-2:    #94a3b8;
+    --text-3:    #64748b;
+    --accent:    #60a5fa;
+    --accent-2:  #818cf8;
+    --ok:        #10b981;
+    --warn:      #f59e0b;
+    --crit:      #f43f5e;
+    --info:      #06b6d4;
+    --sans:      'Inter', system-ui, -apple-system, sans-serif;
+    --mono:      'JetBrains Mono', ui-monospace, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    min-height: 100vh;
+  }
+
+  /* Subtle radial accent on bg */
+  body::before {
+    content: '';
+    position: fixed; inset: 0; z-index: -1;
+    background: radial-gradient(1200px 600px at 80% -10%, rgba(96, 165, 250, .08), transparent 60%),
+                radial-gradient(900px 500px at 0% 100%, rgba(129, 140, 248, .06), transparent 60%);
+    pointer-events: none;
+  }
+
+  .icon { width: 18px; height: 18px; flex-shrink: 0; }
+  .icon-lg { width: 22px; height: 22px; }
+  .icon-sm { width: 14px; height: 14px; }
+
+  /* ── Header ── */
+  header.topbar {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 16px; padding: 14px 24px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    position: sticky; top: 0; z-index: 50;
+    backdrop-filter: blur(8px);
+  }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .brand-icon {
+    width: 32px; height: 32px;
+    display: grid; place-items: center;
+    border-radius: 8px;
+    background: linear-gradient(135deg, rgba(96, 165, 250, .2), rgba(129, 140, 248, .2));
+    border: 1px solid rgba(96, 165, 250, .3);
+    color: var(--accent);
+  }
+  .brand-text h1 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
+  .brand-text p  { margin: 0; font-size: 11px; color: var(--text-3); letter-spacing: .02em; }
+
+  .topbar-right { display: flex; align-items: center; gap: 12px; }
+
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    font-size: 12px;
+    color: var(--text-2);
+    font-weight: 500;
+  }
+  .pill.ok    { color: var(--ok);   border-color: rgba(16, 185, 129, .3);  background: rgba(16, 185, 129, .08); }
+  .pill.warn  { color: var(--warn); border-color: rgba(245, 158, 11, .3);  background: rgba(245, 158, 11, .08); }
+  .pill.crit  { color: var(--crit); border-color: rgba(244, 63, 94, .3);   background: rgba(244, 63, 94, .08);  }
+  .pill.info  { color: var(--info); border-color: rgba(6, 182, 212, .3);   background: rgba(6, 182, 212, .08);  }
+
+  .conn-dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--text-3);
+    transition: background .3s, box-shadow .3s;
+  }
+  .conn-dot.live { background: var(--ok);   box-shadow: 0 0 0 4px rgba(16, 185, 129, .15); animation: pulse 1.6s ease-in-out infinite; }
+  .conn-dot.dead { background: var(--crit); box-shadow: 0 0 0 4px rgba(244, 63, 94, .15); }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .55; } }
+
+  .icon-btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 34px; height: 34px;
+    border-radius: 8px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    color: var(--text-2);
+    cursor: pointer;
+    transition: all .15s;
+  }
+  .icon-btn:hover { color: var(--accent); border-color: var(--border-2); background: var(--surface); }
+
+  /* ── Layout ── */
+  main { padding: 20px 24px 32px; max-width: 1600px; margin: 0 auto; }
+
+  .section-title {
+    display: flex; align-items: center; gap: 8px;
+    font-size: 12px; text-transform: uppercase; letter-spacing: .08em;
+    color: var(--text-3); font-weight: 600;
+    margin: 24px 4px 10px;
+  }
+  .section-title .icon { color: var(--text-3); }
+  .section-hint { color: var(--text-3); font-weight: 400; text-transform: none; letter-spacing: 0; font-size: 12px; margin-left: auto; }
+
+  /* ── Metric cards ── */
+  .grid-metrics {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 14px;
+  }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 18px;
+    transition: border-color .2s;
+  }
+  .card:hover { border-color: var(--border-2); }
+
+  .metric-card { display: flex; flex-direction: column; gap: 12px; }
+  .metric-head { display: flex; align-items: flex-start; gap: 12px; }
+  .metric-icon {
+    width: 38px; height: 38px;
+    border-radius: 10px;
+    display: grid; place-items: center;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    color: var(--accent);
+    flex-shrink: 0;
+  }
+  .metric-icon.cpu  { color: var(--accent);  background: rgba(96, 165, 250, .1);  border-color: rgba(96, 165, 250, .2); }
+  .metric-icon.ram  { color: var(--ok);      background: rgba(16, 185, 129, .1);  border-color: rgba(16, 185, 129, .2); }
+  .metric-icon.disk { color: var(--warn);    background: rgba(245, 158, 11, .1);  border-color: rgba(245, 158, 11, .2); }
+  .metric-icon.net  { color: var(--accent-2);background: rgba(129, 140, 248, .1); border-color: rgba(129, 140, 248, .2); }
+
+  .metric-head h3 { margin: 0; font-size: 13px; font-weight: 600; color: var(--text); }
+  .metric-head p  { margin: 2px 0 0; font-size: 11.5px; color: var(--text-3); line-height: 1.35; }
+
+  .info-btn {
+    margin-left: auto;
+    width: 22px; height: 22px;
+    border-radius: 6px;
+    border: none; background: transparent;
+    color: var(--text-3); cursor: pointer;
+    display: grid; place-items: center;
+    transition: all .15s;
+  }
+  .info-btn:hover { color: var(--accent); background: var(--surface-2); }
+
+  .metric-value {
+    display: flex; align-items: baseline; gap: 6px;
+    font-family: var(--mono); font-weight: 700;
+    font-size: 32px; line-height: 1; letter-spacing: -.02em;
+    color: var(--text);
+  }
+  .metric-value .unit { font-size: 14px; color: var(--text-3); font-weight: 500; }
+  .metric-value.ok    { color: var(--ok); }
+  .metric-value.warn  { color: var(--warn); }
+  .metric-value.crit  { color: var(--crit); }
+
+  .metric-meta {
+    display: flex; flex-wrap: wrap; gap: 4px 10px;
+    font-size: 12px; color: var(--text-2);
+  }
+  .metric-meta b { color: var(--text); font-family: var(--mono); font-weight: 600; }
+  .metric-meta .sep { color: var(--text-3); }
+
+  .bar-track {
+    height: 6px;
+    background: var(--surface-2);
+    border-radius: 999px;
+    overflow: hidden;
+    position: relative;
+  }
+  .bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--accent);
+    transition: width .6s cubic-bezier(.4, 0, .2, 1), background-color .3s;
+    width: 0%;
+  }
+  .bar-fill.ok   { background: var(--ok); }
+  .bar-fill.warn { background: var(--warn); }
+  .bar-fill.crit { background: var(--crit); }
+
+  /* ── Charts ── */
+  .grid-charts {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+  }
+  .chart-card { padding: 18px 20px 14px; }
+  .chart-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+  .chart-head h3 { margin: 0; font-size: 13px; font-weight: 600; color: var(--text); }
+  .chart-head .icon { color: var(--text-3); }
+  .chart-hint { font-size: 11px; color: var(--text-3); margin-left: auto; }
+  canvas { max-height: 170px; }
+
+  /* ── Process table ── */
+  .proc-card { padding: 0; overflow: hidden; }
+  .proc-head {
+    padding: 16px 20px 14px;
+    border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; gap: 10px;
+  }
+  .proc-head h3 { margin: 0; font-size: 13px; font-weight: 600; }
+  .proc-head .icon { color: var(--text-3); }
+  .proc-head .proc-hint { font-size: 11.5px; color: var(--text-3); margin-left: 6px; }
+  .proc-search {
+    margin-left: auto;
+    display: flex; align-items: center; gap: 6px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 6px 10px;
+    transition: border-color .15s;
+  }
+  .proc-search:focus-within { border-color: var(--accent); }
+  .proc-search .icon { color: var(--text-3); }
+  .proc-search input {
+    background: transparent; border: none; outline: none;
+    color: var(--text); font-size: 12.5px; font-family: var(--sans);
+    width: 200px;
+  }
+  .proc-search input::placeholder { color: var(--text-3); }
+
+  .proc-table { width: 100%; border-collapse: collapse; }
+  .proc-table thead th {
+    text-align: left;
+    font-size: 10.5px; font-weight: 600; text-transform: uppercase;
+    letter-spacing: .06em; color: var(--text-3);
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--border);
+    cursor: pointer; user-select: none;
+    white-space: nowrap;
+    transition: color .15s;
+  }
+  .proc-table thead th:hover { color: var(--text); }
+  .proc-table thead th .icon { width: 12px; height: 12px; vertical-align: -2px; margin-left: 4px; display: none; color: var(--accent); }
+  .proc-table thead th.sort-asc  .icon-asc  { display: inline-block; }
+  .proc-table thead th.sort-desc .icon-desc { display: inline-block; }
+  .proc-table tbody td {
+    padding: 9px 16px;
+    font-size: 12.5px;
+    border-bottom: 1px solid rgba(35, 47, 58, .5);
+    white-space: nowrap;
+  }
+  .proc-table tbody tr { transition: background .12s; }
+  .proc-table tbody tr:hover { background: rgba(96, 165, 250, .04); }
+  .proc-table tbody tr:last-child td { border-bottom: none; }
+
+  .pid-cell    { color: var(--text-3); font-family: var(--mono); font-size: 11.5px; }
+  .name-cell   { color: var(--text); max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
+  .num-cell    { font-family: var(--mono); font-weight: 500; }
+  .cpu-cell    { color: var(--accent); }
+  .ram-cell    { color: var(--ok); }
+  .threads-cell{ color: var(--text-2); }
+
+  .proc-bar {
+    display: inline-block; vertical-align: middle;
+    height: 4px; border-radius: 999px;
+    margin-left: 8px;
+    background: currentColor;
+    opacity: .35;
+    min-width: 2px; max-width: 70px;
+  }
+
+  .status-badge {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 2px 8px; border-radius: 999px;
+    font-size: 10.5px; font-weight: 600;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text-2);
+  }
+  .status-badge.running   { color: var(--ok);   background: rgba(16, 185, 129, .1);  border-color: rgba(16, 185, 129, .25); }
+  .status-badge.sleeping  { color: var(--text-2); }
+  .status-badge.stopped   { color: var(--warn); background: rgba(245, 158, 11, .1);  border-color: rgba(245, 158, 11, .25); }
+  .status-badge.zombie    { color: var(--crit); background: rgba(244, 63, 94, .1);   border-color: rgba(244, 63, 94, .25); }
+  .status-badge.disk      { color: var(--info); background: rgba(6, 182, 212, .1);   border-color: rgba(6, 182, 212, .25); }
+  .status-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+
+  /* ── Footer ── */
+  footer.bottombar {
+    margin-top: 24px;
+    padding: 14px 24px;
+    border-top: 1px solid var(--border);
+    color: var(--text-3);
+    font-size: 11.5px;
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  }
+  footer.bottombar a { color: var(--text-2); text-decoration: none; }
+  footer.bottombar a:hover { color: var(--accent); }
+
+  /* ── Help dialog ── */
+  dialog.help-dialog {
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 0;
+    max-width: 640px;
+    width: calc(100% - 32px);
+    max-height: 85vh;
+    overflow: hidden;
+    box-shadow: 0 30px 80px rgba(0, 0, 0, .6);
+  }
+  dialog.help-dialog::backdrop { background: rgba(0, 0, 0, .65); backdrop-filter: blur(4px); }
+  .help-head {
+    display: flex; align-items: center; gap: 10px;
+    padding: 16px 20px;
+    border-bottom: 1px solid var(--border);
+  }
+  .help-head h2 { margin: 0; font-size: 15px; font-weight: 600; }
+  .help-head .icon { color: var(--accent); }
+  .help-close {
+    margin-left: auto;
+    width: 30px; height: 30px;
+    border-radius: 8px;
+    border: 1px solid var(--border); background: var(--surface-2);
+    color: var(--text-2); cursor: pointer;
+    display: grid; place-items: center;
+  }
+  .help-close:hover { color: var(--text); }
+  .help-body {
+    padding: 18px 20px;
+    overflow-y: auto;
+    max-height: calc(85vh - 60px);
+  }
+  .help-body h3 {
+    margin: 16px 0 6px;
+    font-size: 12px; text-transform: uppercase; letter-spacing: .06em;
+    color: var(--text-3); font-weight: 600;
+    display: flex; align-items: center; gap: 6px;
+  }
+  .help-body h3:first-child { margin-top: 0; }
+  .help-body p { margin: 0 0 8px; color: var(--text-2); font-size: 13px; line-height: 1.55; }
+  .help-body b { color: var(--text); }
+  .help-grid {
+    display: grid; grid-template-columns: auto 1fr; gap: 6px 12px;
+    margin: 8px 0 12px;
+  }
+  .help-grid .k {
+    font-family: var(--mono); font-size: 11px;
+    background: var(--surface-2); border: 1px solid var(--border);
+    border-radius: 6px; padding: 2px 8px;
+    color: var(--text);
+    align-self: start;
+    white-space: nowrap;
+  }
+  .help-grid .v { color: var(--text-2); font-size: 12.5px; align-self: center; }
+
+  /* ── Tooltip on info buttons ── */
+  [data-tooltip] { position: relative; }
+  [data-tooltip]:hover::after {
+    content: attr(data-tooltip);
+    position: absolute;
+    bottom: calc(100% + 8px); right: 0;
+    background: #0a0e13;
+    border: 1px solid var(--border-2);
+    color: var(--text);
+    padding: 8px 12px; border-radius: 8px;
+    font-size: 11.5px; line-height: 1.4;
+    width: 240px;
+    z-index: 100;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, .5);
+    pointer-events: none;
+  }
+
+  /* ── Responsive ── */
+  @media (max-width: 1100px) {
+    .grid-metrics { grid-template-columns: repeat(2, 1fr); }
+    .grid-charts  { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 640px) {
+    main { padding: 16px; }
+    header.topbar { padding: 12px 16px; }
+    .grid-metrics { grid-template-columns: 1fr; }
+    .brand-text p { display: none; }
+    .topbar-right .pill .label-text { display: none; }
+    .proc-search input { width: 130px; }
+  }
+</style>
+</head>
+<body>
+
+<!-- ── SVG icon library (referenced via <use>) ── -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-cpu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/>
+      <path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/>
+    </symbol>
+    <symbol id="i-memory" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M6 19v-3"/><path d="M10 19v-3"/><path d="M14 19v-3"/><path d="M18 19v-3"/>
+      <path d="M8 11V9"/><path d="M16 11V9"/><path d="M12 11V9"/>
+      <path d="M2 15h20"/><path d="M2 7a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v1.1a2 2 0 0 0 0 3.837V17a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-5.1a2 2 0 0 0 0-3.837Z"/>
+    </symbol>
+    <symbol id="i-disk" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <line x1="22" y1="12" x2="2" y2="12"/>
+      <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>
+      <line x1="6" y1="16" x2="6.01" y2="16"/><line x1="10" y1="16" x2="10.01" y2="16"/>
+    </symbol>
+    <symbol id="i-network" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/>
+      <path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/>
+    </symbol>
+    <symbol id="i-thermo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4 4 0 1 0 5 0z"/>
+    </symbol>
+    <symbol id="i-activity" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+    </symbol>
+    <symbol id="i-list" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/>
+      <line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>
+    </symbol>
+    <symbol id="i-help" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/>
+    </symbol>
+    <symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>
+    </symbol>
+    <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+    </symbol>
+    <symbol id="i-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+    </symbol>
+    <symbol id="i-arrow-up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+      <polyline points="18 15 12 9 6 15"/>
+    </symbol>
+    <symbol id="i-arrow-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+      <polyline points="6 9 12 15 18 9"/>
+    </symbol>
+    <symbol id="i-down-tray" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
+    </symbol>
+    <symbol id="i-up-tray" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>
+    </symbol>
+  </defs>
+</svg>
+
+<!-- ── HEADER ── -->
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-icon"><svg class="icon icon-lg"><use href="#i-cpu"/></svg></div>
+    <div class="brand-text">
+      <h1>MicroMonitor</h1>
+      <p>Estado del sistema en tiempo real</p>
+    </div>
+  </div>
+  <div class="topbar-right">
+    <div id="temp-pill" class="pill" title="Temperatura del procesador">
+      <svg class="icon icon-sm"><use href="#i-thermo"/></svg>
+      <span id="temp-text">— °C</span>
+    </div>
+    <div id="conn-pill" class="pill" title="Estado de la conexión">
+      <span id="conn-dot" class="conn-dot"></span>
+      <span id="conn-label" class="label-text">Conectando…</span>
+    </div>
+    <button class="icon-btn" id="help-btn" aria-label="Abrir ayuda" title="¿Qué significa cada cosa?">
+      <svg class="icon"><use href="#i-help"/></svg>
+    </button>
+  </div>
+</header>
+
+<main>
+
+  <!-- ── METRIC CARDS ── -->
+  <div class="section-title">
+    <svg class="icon icon-sm"><use href="#i-activity"/></svg>
+    Resumen
+    <span class="section-hint">Actualiza una vez por segundo</span>
+  </div>
+  <div class="grid-metrics">
+
+    <!-- CPU -->
+    <div class="card metric-card">
+      <div class="metric-head">
+        <div class="metric-icon cpu"><svg class="icon icon-lg"><use href="#i-cpu"/></svg></div>
+        <div>
+          <h3>Procesador (CPU)</h3>
+          <p>Cuánto está trabajando el "cerebro" del equipo</p>
+        </div>
+        <span class="info-btn" data-tooltip="Si el porcentaje se queda alto durante mucho tiempo, las apps se sentirán lentas. Picos puntuales son normales.">
+          <svg class="icon icon-sm"><use href="#i-info"/></svg>
+        </span>
+      </div>
+      <div class="metric-value" id="cpu-pct-wrap"><span id="cpu-pct">—</span><span class="unit">%</span></div>
+      <div class="metric-meta">
+        <span><b id="cpu-cores">—</b> núcleos</span><span class="sep">·</span>
+        <span><b id="cpu-freq">—</b> MHz</span>
+      </div>
+      <div class="bar-track"><div class="bar-fill" id="cpu-bar"></div></div>
+    </div>
+
+    <!-- RAM -->
+    <div class="card metric-card">
+      <div class="metric-head">
+        <div class="metric-icon ram"><svg class="icon icon-lg"><use href="#i-memory"/></svg></div>
+        <div>
+          <h3>Memoria (RAM)</h3>
+          <p>Espacio de trabajo: lo que tienes "encima del escritorio"</p>
+        </div>
+        <span class="info-btn" data-tooltip="Cuanta más usas, más cosas tienes abiertas a la vez. Si se llena, el sistema usa el disco como apoyo y todo se vuelve lento.">
+          <svg class="icon icon-sm"><use href="#i-info"/></svg>
+        </span>
+      </div>
+      <div class="metric-value" id="ram-pct-wrap"><span id="ram-pct">—</span><span class="unit">%</span></div>
+      <div class="metric-meta">
+        <span><b id="ram-used">—</b> / <span id="ram-total">—</span> GB</span><span class="sep">·</span>
+        <span>swap <b id="ram-swap">—</b></span>
+      </div>
+      <div class="bar-track"><div class="bar-fill" id="ram-bar"></div></div>
+    </div>
+
+    <!-- DISK -->
+    <div class="card metric-card">
+      <div class="metric-head">
+        <div class="metric-icon disk"><svg class="icon icon-lg"><use href="#i-disk"/></svg></div>
+        <div>
+          <h3>Almacenamiento</h3>
+          <p>Espacio del disco usado y movimiento de datos</p>
+        </div>
+        <span class="info-btn" data-tooltip="El % es el espacio total ocupado. Lectura/escritura = qué tan rápido se está moviendo información de o hacia el disco ahora mismo.">
+          <svg class="icon icon-sm"><use href="#i-info"/></svg>
+        </span>
+      </div>
+      <div class="metric-value" id="disk-pct-wrap"><span id="disk-pct">—</span><span class="unit">%</span></div>
+      <div class="metric-meta">
+        <svg class="icon icon-sm" style="color:var(--text-3)"><use href="#i-down-tray"/></svg>
+        <span><b id="disk-read">—</b> MB/s</span><span class="sep">·</span>
+        <svg class="icon icon-sm" style="color:var(--text-3)"><use href="#i-up-tray"/></svg>
+        <span><b id="disk-write">—</b> MB/s</span>
+      </div>
+      <div class="bar-track"><div class="bar-fill" id="disk-bar"></div></div>
+    </div>
+
+    <!-- NETWORK -->
+    <div class="card metric-card">
+      <div class="metric-head">
+        <div class="metric-icon net"><svg class="icon icon-lg"><use href="#i-network"/></svg></div>
+        <div>
+          <h3>Red</h3>
+          <p>Tráfico de internet y red local</p>
+        </div>
+        <span class="info-btn" data-tooltip="Bajada (↓) es lo que recibes (descargas, vídeo, web). Subida (↑) es lo que envías (mensajes, archivos, videollamadas).">
+          <svg class="icon icon-sm"><use href="#i-info"/></svg>
+        </span>
+      </div>
+      <div class="metric-value">
+        <svg class="icon icon-sm" style="color:var(--accent-2)"><use href="#i-down-tray"/></svg>
+        <span id="net-recv">—</span><span class="unit">MB/s</span>
+      </div>
+      <div class="metric-meta">
+        <svg class="icon icon-sm" style="color:var(--text-3)"><use href="#i-up-tray"/></svg>
+        <span>subida <b id="net-sent">—</b> MB/s</span>
+      </div>
+      <div class="bar-track"><div class="bar-fill" id="net-bar" style="background:var(--accent-2)"></div></div>
+    </div>
+  </div>
+
+  <!-- ── CHARTS ── -->
+  <div class="section-title">
+    <svg class="icon icon-sm"><use href="#i-activity"/></svg>
+    Tendencias
+    <span class="section-hint">Últimos 60 segundos</span>
+  </div>
+  <div class="grid-charts">
+    <div class="card chart-card">
+      <div class="chart-head">
+        <svg class="icon" style="color:var(--accent)"><use href="#i-cpu"/></svg>
+        <h3>CPU y memoria</h3>
+        <span class="chart-hint">en porcentaje</span>
+      </div>
+      <canvas id="chart-cpu-ram"></canvas>
+    </div>
+    <div class="card chart-card">
+      <div class="chart-head">
+        <svg class="icon" style="color:var(--accent-2)"><use href="#i-network"/></svg>
+        <h3>Tráfico de red</h3>
+        <span class="chart-hint">MB por segundo</span>
+      </div>
+      <canvas id="chart-net"></canvas>
+    </div>
+    <div class="card chart-card">
+      <div class="chart-head">
+        <svg class="icon" style="color:var(--warn)"><use href="#i-disk"/></svg>
+        <h3>Lectura/escritura de disco</h3>
+        <span class="chart-hint">MB por segundo</span>
+      </div>
+      <canvas id="chart-disk"></canvas>
+    </div>
+    <div class="card chart-card">
+      <div class="chart-head">
+        <svg class="icon" style="color:var(--ok)"><use href="#i-memory"/></svg>
+        <h3>Memoria de intercambio (swap)</h3>
+        <span class="chart-hint">% en uso</span>
+      </div>
+      <canvas id="chart-swap"></canvas>
+    </div>
+  </div>
+
+  <!-- ── PROCESSES ── -->
+  <div class="section-title">
+    <svg class="icon icon-sm"><use href="#i-list"/></svg>
+    Aplicaciones activas
+    <span class="section-hint">Las 20 que más procesador consumen</span>
+  </div>
+  <div class="card proc-card">
+    <div class="proc-head">
+      <svg class="icon"><use href="#i-list"/></svg>
+      <h3>Procesos</h3>
+      <span class="proc-hint">cada fila es una app o servicio en ejecución</span>
+      <label class="proc-search">
+        <svg class="icon icon-sm"><use href="#i-search"/></svg>
+        <input id="proc-filter" type="text" placeholder="Buscar por nombre o PID…" autocomplete="off"/>
+      </label>
+    </div>
+    <table class="proc-table">
+      <thead>
+        <tr>
+          <th data-col="pid">PID
+            <svg class="icon icon-asc"><use href="#i-arrow-up"/></svg><svg class="icon icon-desc"><use href="#i-arrow-down"/></svg>
+          </th>
+          <th data-col="name">Nombre
+            <svg class="icon icon-asc"><use href="#i-arrow-up"/></svg><svg class="icon icon-desc"><use href="#i-arrow-down"/></svg>
+          </th>
+          <th data-col="cpu" class="sort-desc">CPU %
+            <svg class="icon icon-asc"><use href="#i-arrow-up"/></svg><svg class="icon icon-desc"><use href="#i-arrow-down"/></svg>
+          </th>
+          <th data-col="ram">RAM (MB)
+            <svg class="icon icon-asc"><use href="#i-arrow-up"/></svg><svg class="icon icon-desc"><use href="#i-arrow-down"/></svg>
+          </th>
+          <th data-col="status">Estado
+            <svg class="icon icon-asc"><use href="#i-arrow-up"/></svg><svg class="icon icon-desc"><use href="#i-arrow-down"/></svg>
+          </th>
+          <th data-col="threads">Hilos
+            <svg class="icon icon-asc"><use href="#i-arrow-up"/></svg><svg class="icon icon-desc"><use href="#i-arrow-down"/></svg>
+          </th>
+        </tr>
+      </thead>
+      <tbody id="proc-tbody">
+        <tr><td colspan="6" style="color:var(--text-3);text-align:center;padding:24px">Esperando datos…</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+</main>
+
+<footer class="bottombar">
+  <span><span id="footer-version">MicroMonitor v1.0.2-secure</span> · <a href="#" id="footer-help">¿Qué significa todo esto?</a></span>
+  <span>Sistema: <span id="h-os">—</span> · Última actualización: <span id="h-time">—</span></span>
+</footer>
+
+<!-- ── HELP DIALOG ── -->
+<dialog id="help-dialog" class="help-dialog">
+  <div class="help-head">
+    <svg class="icon icon-lg"><use href="#i-help"/></svg>
+    <h2>Guía rápida — qué estás viendo</h2>
+    <button class="help-close" id="help-close-btn" aria-label="Cerrar">
+      <svg class="icon"><use href="#i-close"/></svg>
+    </button>
+  </div>
+  <div class="help-body">
+    <p>Esta página muestra cómo está usando los recursos tu equipo, ahora mismo. Todos los números se actualizan una vez por segundo.</p>
+
+    <h3><svg class="icon icon-sm"><use href="#i-cpu"/></svg> Procesador (CPU)</h3>
+    <p>Es el "cerebro" del equipo: ejecuta las instrucciones de cada programa. El porcentaje indica qué fracción de su capacidad se está usando. <b>Verde (&lt;50%)</b> es holgado, <b>ámbar (50–80%)</b> es cargado, <b>rojo (&gt;80%)</b> es saturado.</p>
+
+    <h3><svg class="icon icon-sm"><use href="#i-memory"/></svg> Memoria (RAM)</h3>
+    <p>Es el espacio de trabajo a corto plazo. Cuanto más programas y pestañas tienes abiertas, más se llena. <b>Swap</b> es la "memoria de emergencia" en disco que se usa cuando la RAM se queda corta — si crece mucho, la PC se vuelve lenta.</p>
+
+    <h3><svg class="icon icon-sm"><use href="#i-disk"/></svg> Disco</h3>
+    <p>El % es el espacio ocupado en tu unidad principal. Las velocidades de <b>lectura/escritura</b> indican cuánto se está moviendo desde o hacia el disco en este instante (al copiar archivos, instalar programas o cargar juegos sube).</p>
+
+    <h3><svg class="icon icon-sm"><use href="#i-network"/></svg> Red</h3>
+    <p><b>Bajada (↓)</b> es lo que recibes desde internet — vídeos, páginas web, descargas. <b>Subida (↑)</b> es lo que envías — mensajes, fotos, videollamadas.</p>
+
+    <h3><svg class="icon icon-sm"><use href="#i-thermo"/></svg> Temperatura</h3>
+    <p>Temperatura del procesador. Por encima de <b>75 °C</b> mantenido suele indicar mala ventilación o polvo en el ventilador. En Windows, <code>psutil</code> no expone sensores; instala <a href="https://librehardwaremonitor.org/" target="_blank" rel="noopener">LibreHardwareMonitor</a>, activa <i>Options → Remote Web Server</i> en el puerto 8085 y este panel lo leerá automáticamente.</p>
+
+    <h3><svg class="icon icon-sm"><use href="#i-list"/></svg> Procesos — Estados</h3>
+    <div class="help-grid">
+      <span class="k">Activo</span>            <span class="v">Está usando el procesador en este momento.</span>
+      <span class="k">En espera</span>          <span class="v">Está dormido esperando algo (entrada de teclado, datos de red, etc.). Es lo normal en la mayoría.</span>
+      <span class="k">Bloqueado E/S</span>     <span class="v">Esperando que termine una operación de disco o dispositivo.</span>
+      <span class="k">Suspendido</span>         <span class="v">Pausado, generalmente por el usuario o el sistema.</span>
+      <span class="k">Zombi</span>              <span class="v">Terminó pero no fue limpiado por su proceso padre. Suele ser benigno.</span>
+    </div>
+
+    <h3><svg class="icon icon-sm"><use href="#i-info"/></svg> Otros términos</h3>
+    <div class="help-grid">
+      <span class="k">PID</span>       <span class="v">Número único que el sistema operativo asigna a cada proceso.</span>
+      <span class="k">Hilos</span>     <span class="v">Sub-tareas dentro del mismo proceso. Más hilos = puede aprovechar varios núcleos en paralelo.</span>
+      <span class="k">MB/s</span>      <span class="v">Megabytes por segundo. Una foto de móvil ronda los 3 MB.</span>
+      <span class="k">GB</span>        <span class="v">Gigabytes. 1 GB = 1.000 MB aprox.</span>
+    </div>
+
+    <p style="margin-top:14px;color:var(--text-3);font-size:12px">
+      Nada de lo que ves aquí sale del equipo: el monitor escucha sólo en <code>localhost</code> por defecto.
+    </p>
+  </div>
+</dialog>
+
+<script>
+"use strict";
+
+// ── HTML escape (process names come from the OS — defensive) ────────────────
+const HTML_ESCAPE = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+const esc = s => String(s).replace(/[&<>"']/g, c => HTML_ESCAPE[c]);
+
+// ── Status mapping (psutil → human Spanish + CSS class) ──────────────────────
+const STATUS_MAP = {
+  running:           { label: "Activo",        cls: "running"  },
+  sleeping:          { label: "En espera",     cls: "sleeping" },
+  "disk-sleep":      { label: "Bloqueado E/S", cls: "disk"     },
+  stopped:           { label: "Suspendido",    cls: "stopped"  },
+  "tracing-stop":    { label: "En depuración", cls: "stopped"  },
+  zombie:            { label: "Zombi",         cls: "zombie"   },
+  dead:              { label: "Terminado",     cls: "zombie"   },
+  "wake-kill":       { label: "Cerrando",      cls: "stopped"  },
+  waking:            { label: "Despertando",   cls: "sleeping" },
+  idle:              { label: "Inactivo",      cls: "sleeping" },
+  locked:            { label: "Bloqueado",     cls: "stopped"  },
+  waiting:           { label: "Esperando",     cls: "sleeping" },
+  suspended:         { label: "Suspendido",    cls: "stopped"  },
+};
+const fmtStatus = s => STATUS_MAP[s] || { label: s || "?", cls: "sleeping" };
+
+// ── Threshold helper: returns "ok" | "warn" | "crit" ─────────────────────────
+function level(value, warn, crit) {
+  if (value >= crit) return "crit";
+  if (value >= warn) return "warn";
+  return "ok";
+}
+
+// ── Chart factory ────────────────────────────────────────────────────────────
+const BASE_STREAM = { duration: 60_000, delay: 0, ttl: 90_000 };
+
+function buildDataset(label, color, fill = false) {
+  return { label, data: [], borderColor: color,
+    backgroundColor: fill ? color + "22" : "transparent",
+    borderWidth: 1.6, pointRadius: 0, tension: 0.3, fill };
+}
+
+function mkChart(id, datasets, yMax = 100) {
+  const ctx = document.getElementById(id).getContext("2d");
+  const yScale = { min: 0,
+    grid:  { color: "rgba(35, 47, 58, .6)" },
+    ticks: { color: "#64748b", font: { family: "'JetBrains Mono'", size: 10 } } };
+  if (yMax !== null) yScale.max = yMax;
+  return new Chart(ctx, {
+    type: "line", data: { datasets },
+    options: {
+      animation: false, responsive: true, maintainAspectRatio: true,
+      interaction: { intersect: false, mode: "index" },
+      plugins: {
+        legend: { display: datasets.length > 1, position: "bottom",
+          labels: { color: "#94a3b8", boxWidth: 10, boxHeight: 2, font: { family: "'Inter'", size: 11 } } },
+        streaming: BASE_STREAM,
+        tooltip: { backgroundColor: "#0a0e13", borderColor: "#2c3a47", borderWidth: 1,
+          titleColor: "#e2e8f0", bodyColor: "#94a3b8", padding: 10, displayColors: true }
+      },
+      scales: {
+        x: { type: "realtime", realtime: BASE_STREAM,
+          grid:  { color: "rgba(35, 47, 58, .6)" },
+          ticks: { color: "#64748b", font: { family: "'JetBrains Mono'", size: 10 }, maxTicksLimit: 6 } },
+        y: yScale
+      }
+    }
+  });
+}
+
+const chartCpuRam = mkChart("chart-cpu-ram", [buildDataset("CPU %", "#60a5fa", true), buildDataset("RAM %", "#10b981")]);
+const chartNet    = mkChart("chart-net",     [buildDataset("Bajada", "#818cf8", true), buildDataset("Subida", "#f59e0b")], null);
+const chartDisk   = mkChart("chart-disk",    [buildDataset("Lectura", "#f59e0b", true), buildDataset("Escritura", "#f43f5e")], null);
+const chartSwap   = mkChart("chart-swap",    [buildDataset("Swap %", "#10b981", true)]);
+
+function push(chart, dsIdx, ts, value) {
+  chart.data.datasets[dsIdx].data.push({ x: ts, y: value });
+  chart.update("quiet");
+}
+
+// ── DOM helpers ──────────────────────────────────────────────────────────────
+const $ = id => document.getElementById(id);
+const setText = (id, v) => { const e = $(id); if (e) e.textContent = v; };
+const fmtPct  = v => v.toFixed(1);
+const fmtMB   = v => v.toFixed(2);
+
+function applyMetricLevel(valueWrapId, barId, lvl) {
+  const wrap = $(valueWrapId), bar = $(barId);
+  if (wrap) wrap.classList.remove("ok", "warn", "crit"), wrap.classList.add(lvl);
+  if (bar)  bar.classList.remove("ok",  "warn", "crit"), bar.classList.add(lvl);
+}
+
+function setBar(id, percent) {
+  const e = $(id); if (!e) return;
+  e.style.width = Math.max(0, Math.min(100, percent)) + "%";
+}
+
+// ── Temperature pill ─────────────────────────────────────────────────────────
+function renderTemp(temps, system) {
+  const pill = $("temp-pill"), text = $("temp-text");
+  pill.classList.remove("ok", "warn", "crit", "info");
+  if (temps && temps.avg_c != null) {
+    const c = temps.avg_c;
+    text.textContent = `${c.toFixed(1)} °C`;
+    pill.title = `Temperatura del CPU${temps.source ? ` (fuente: ${temps.source})` : ""}.`;
+    pill.classList.add(c >= 75 ? "crit" : c >= 60 ? "warn" : "ok");
+    return;
+  }
+  if (system === "Windows") {
+    text.textContent = "no disponible (Win)";
+    pill.title = "Windows no expone sensores de temperatura por psutil. Instala LibreHardwareMonitor y activa su Web Server (puerto 8085) para verlo aquí.";
+    return;
+  }
+  text.textContent = "sin sensor";
+  pill.title = "El sistema no expone un sensor de temperatura accesible.";
+}
+
+// ── Process table ────────────────────────────────────────────────────────────
+let procData = [];
+let sortCol = "cpu";
+let sortDir = "desc";
+let filterText = "";
+
+$("proc-filter").addEventListener("input", e => {
+  filterText = e.target.value.toLowerCase();
+  renderProcs();
+});
+
+document.querySelectorAll(".proc-table th[data-col]").forEach(th => {
+  th.addEventListener("click", () => {
+    const col = th.dataset.col;
+    if (sortCol === col) sortDir = sortDir === "desc" ? "asc" : "desc";
+    else { sortCol = col; sortDir = (col === "name" || col === "status") ? "asc" : "desc"; }
+    document.querySelectorAll(".proc-table th").forEach(t => t.classList.remove("sort-asc", "sort-desc"));
+    th.classList.add(sortDir === "asc" ? "sort-asc" : "sort-desc");
+    renderProcs();
+  });
+});
+
+function renderProcs() {
+  const tbody = $("proc-tbody");
+  if (!procData.length) return;
+  let rows = procData.filter(p => {
+    if (!filterText) return true;
+    return String(p.pid).includes(filterText) || p.name.toLowerCase().includes(filterText);
+  });
+  rows.sort((a, b) => {
+    let va = a[sortCol], vb = b[sortCol];
+    if (typeof va === "string") { va = va.toLowerCase(); vb = vb.toLowerCase(); }
+    if (va < vb) return sortDir === "asc" ? -1 :  1;
+    if (va > vb) return sortDir === "asc" ?  1 : -1;
+    return 0;
+  });
+  const maxCpu = Math.max(...rows.map(p => p.cpu),    1);
+  const maxRam = Math.max(...rows.map(p => p.ram_mb), 1);
+
+  tbody.innerHTML = rows.slice(0, 20).map(p => {
+    const st   = fmtStatus(p.status);
+    const cpuW = (p.cpu    / maxCpu * 70).toFixed(0);
+    const ramW = (p.ram_mb / maxRam * 70).toFixed(0);
+    const name = esc(p.name);
+    return `<tr>
+      <td class="pid-cell">${p.pid}</td>
+      <td class="name-cell" title="${name}">${name}</td>
+      <td class="num-cell cpu-cell">${p.cpu.toFixed(1)}%<span class="proc-bar" style="width:${cpuW}px"></span></td>
+      <td class="num-cell ram-cell">${p.ram_mb.toFixed(1)}<span class="proc-bar" style="width:${ramW}px"></span></td>
+      <td><span class="status-badge ${st.cls}" title="Estado del proceso: ${st.label}"><span class="status-dot"></span>${st.label}</span></td>
+      <td class="num-cell threads-cell">${p.threads}</td>
+    </tr>`;
+  }).join("") || `<tr><td colspan="6" style="color:var(--text-3);text-align:center;padding:18px">Sin resultados para "${esc(filterText)}"</td></tr>`;
+}
+
+// ── Apply snapshot ───────────────────────────────────────────────────────────
+function applySnapshot(d) {
+  if (!d || !d.cpu) return;
+  const ts = d.ts * 1000;
+
+  // CPU
+  setText("cpu-pct",   fmtPct(d.cpu.percent));
+  setText("cpu-cores", d.cpu.cores);
+  setText("cpu-freq",  d.cpu.freq_mhz ?? "—");
+  setBar("cpu-bar",    d.cpu.percent);
+  applyMetricLevel("cpu-pct-wrap", "cpu-bar", level(d.cpu.percent, 50, 80));
+
+  // RAM
+  setText("ram-pct",   fmtPct(d.ram.percent));
+  setText("ram-used",  d.ram.used_gb);
+  setText("ram-total", d.ram.total_gb);
+  setText("ram-swap",  fmtPct(d.ram.swap_percent) + "%");
+  setBar("ram-bar",    d.ram.percent);
+  applyMetricLevel("ram-pct-wrap", "ram-bar", level(d.ram.percent, 70, 90));
+
+  // Disk
+  setText("disk-pct",   fmtPct(d.disk.percent));
+  setText("disk-read",  fmtMB(d.disk.read_mb_s));
+  setText("disk-write", fmtMB(d.disk.write_mb_s));
+  setBar("disk-bar",    d.disk.percent);
+  applyMetricLevel("disk-pct-wrap", "disk-bar", level(d.disk.percent, 70, 90));
+
+  // Network — sin umbral semántico, sólo barra relativa
+  setText("net-recv", fmtMB(d.net.recv_mb_s));
+  setText("net-sent", fmtMB(d.net.sent_mb_s));
+  const netMax = Math.max(d.net.recv_mb_s, d.net.sent_mb_s, 0.001);
+  setBar("net-bar", (d.net.recv_mb_s / netMax) * 100);
+
+  // Header / footer
+  setText("h-os",     d.system);
+  setText("h-time",   new Date(ts).toLocaleTimeString());
+
+  renderTemp(d.temps, d.system);
+
+  // Charts
+  push(chartCpuRam, 0, ts, d.cpu.percent);
+  push(chartCpuRam, 1, ts, d.ram.percent);
+  push(chartNet,    0, ts, d.net.recv_mb_s);
+  push(chartNet,    1, ts, d.net.sent_mb_s);
+  push(chartDisk,   0, ts, d.disk.read_mb_s);
+  push(chartDisk,   1, ts, d.disk.write_mb_s);
+  push(chartSwap,   0, ts, d.ram.swap_percent);
+
+  if (d.procs && d.procs.length) {
+    procData = d.procs;
+    renderProcs();
+  }
+}
+
+// ── WebSocket connection ─────────────────────────────────────────────────────
+let ws, retryDelay = 1000;
+
+function setConn(state) {
+  const dot = $("conn-dot"), label = $("conn-label"), pill = $("conn-pill");
+  dot.className = "conn-dot";
+  pill.classList.remove("ok", "warn", "crit");
+  if (state === "live") {
+    dot.classList.add("live");  label.textContent = "En vivo";  pill.classList.add("ok");
+    retryDelay = 1000;
+  } else if (state === "dead") {
+    dot.classList.add("dead");  label.textContent = "Sin conexión"; pill.classList.add("crit");
+  } else {
+    label.textContent = "Conectando…";
+  }
+}
+
+function connect() {
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  ws = new WebSocket(`${proto}://${location.host}/ws`);
+  setConn("connecting");
+  ws.onopen  = () => setConn("live");
+  ws.onclose = () => { setConn("dead"); setTimeout(connect, retryDelay); retryDelay = Math.min(retryDelay * 2, 16000); };
+  ws.onerror = () => ws.close();
+  ws.onmessage = ({ data }) => {
+    const msg = JSON.parse(data);
+    if (msg.type === "history") msg.data.forEach(applySnapshot);
+    else applySnapshot(msg);
+  };
+}
+
+// ── Help dialog ──────────────────────────────────────────────────────────────
+const helpDlg = $("help-dialog");
+$("help-btn").addEventListener("click", () => helpDlg.showModal());
+$("help-close-btn").addEventListener("click", () => helpDlg.close());
+$("footer-help").addEventListener("click", e => { e.preventDefault(); helpDlg.showModal(); });
+helpDlg.addEventListener("click", e => { if (e.target === helpDlg) helpDlg.close(); });
+
+// ── Bootstrap version label from /api/status ─────────────────────────────────
+fetch("/api/status").then(r => r.json()).then(s => {
+  if (s.version) $("footer-version").textContent = `MicroMonitor v${s.version}`;
+}).catch(() => {});
+
+connect();
+</script>
+</body>
+</html>
